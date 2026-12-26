@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-title" content="Lights">
+<link rel="apple-touch-icon" id="icon">
+<title>Lights</title>
+<style>
+:root{--o:#ff7a00;color-scheme:dark}
+*{box-sizing:border-box;margin:0;font:inherit;color:#fff}
+body{font-family:ui-rounded,-apple-system,sans-serif;min-height:100vh;padding:calc(env(safe-area-inset-top) + 20px) 16px 40px;background:radial-gradient(circle at 90% 0,#ff7a0088,transparent 45%),radial-gradient(circle at 0 70%,#a83b0077,transparent 50%),#100a06}
+main{max-width:460px;margin:auto;display:grid;gap:14px}
+h1{font-size:34px;font-weight:800}
+.glass{background:linear-gradient(145deg,#ffffff24,#ffffff0a);border:1px solid #ffffff30;border-radius:28px;padding:16px;backdrop-filter:blur(24px) saturate(180%);-webkit-backdrop-filter:blur(24px) saturate(180%);box-shadow:inset 0 1px 1px #fff5,0 12px 32px #0006}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+button{border:1px solid #ffffff30;background:#ffffff14;border-radius:99px;padding:10px 16px}
+button.on{background:var(--o);border-color:#ffb066}
+canvas{display:block;width:min(100%,280px);margin:14px auto;border-radius:50%;touch-action:none}
+input[type=range]{width:100%;accent-color:var(--o);height:32px}
+p{font-size:14px;opacity:.75;line-height:1.4}
+</style></head><body><main>
+<h1>Lights</h1>
+<section class="glass"><div class="row" id="list"></div><div class="row" style="margin-top:10px"><button class="on" id="add">Add light</button><button id="demo">Add demo light</button></div><p id="msg" style="margin-top:10px">Tap a light to control it, or choose All.</p></section>
+<section class="glass"><div class="row"><button id="on">Turn on</button><button id="off">Turn off</button></div>
+<p style="margin-top:14px">Brightness <b id="pct">100%</b></p><input type="range" id="bri" min="1" max="100" value="100" aria-label="Brightness"></section>
+<section class="glass"><div class="row"><button id="tRgb" class="on">Color</button><button id="tW">White</button></div><canvas id="wheel" width="560" height="560" aria-label="Color wheel"></canvas></section>
+</main>
+<script>
+const $=id=>document.getElementById(id),full=s=>`0000${s}-0000-1000-8000-00805f9b34fb`;
+const G='00010203-0405-0607-0809-0a0b0c0d';
+const govee=a=>{const p=new Uint8Array(20);p.set([0x33,...a]);p[19]=p.reduce((x,y)=>x^y,0);return p};
+const types=[
+{s:full('fff0'),c:full('fff3'),power:v=>[0x7e,4,4,v?0xf0:0,0,v?1:0,0xff,0,0xef],color:(r,g,b)=>[0x7e,7,5,3,r,g,b,0x10,0xef],bri:v=>[0x7e,4,1,v,1,0xff,0xff,0,0xef]},
+{s:full('ffd5'),c:full('ffd9'),power:v=>[0xcc,v?0x23:0x24,0x33],color:(r,g,b)=>[0x56,r,g,b,0,0xf0,0xaa]},
+{s:G+'1910',c:G+'2b11',power:v=>govee([1,+v]),color:(r,g,b)=>govee([5,2,r,g,b]),bri:v=>govee([4,Math.round(v*2.54)])}];
+let lights=[],target='all',mode='rgb',rgb=[255,122,0],bri=100;
+const picked=()=>target==='all'?lights:[target];
+const say=t=>$('msg').textContent=t;
+function draw(){$('list').innerHTML='';['all',...lights].forEach(l=>{const b=document.createElement('button');b.textContent=l==='all'?'All':l.name;b.className=l===target?'on':'';b.onclick=()=>{target=l;draw()};$('list').append(b)})}
+function send(l,data){if(!l.ch||!data)return;const d=new Uint8Array(data);l.q=(l.q||Promise.resolve()).then(()=>l.ch.properties.writeWithoutResponse?l.ch.writeValueWithoutResponse(d):l.ch.writeValue(d)).catch(()=>say(l.name+' disconnected. Add it again.'))}
+let timer;
+function apply(){if(timer)return;timer=setTimeout(()=>{timer=0;picked().forEach(l=>{if(!l.type)return;const k=l.type.bri?1:bri/100;send(l,l.type.color(...rgb.map(v=>Math.round(v*k))));if(l.type.bri)send(l,l.type.bri(bri))})},90)}
+$('add').onclick=async()=>{if(!navigator.bluetooth)return say('This browser has no Bluetooth. Open this page in Bluefy, or in Safari with the PolyBLE extension.');
+try{const dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:types.map(t=>t.s)});say('Connecting…');const server=await dev.gatt.connect();
+for(const type of types){try{const ch=await(await server.getPrimaryService(type.s)).getCharacteristic(type.c);lights.push({name:dev.name||'Light',type,ch});draw();return say('Connected '+(dev.name||'light'))}catch(e){}}
+dev.gatt.disconnect();say((dev.name||'That device')+' uses a protocol this app doesn’t know yet.')}catch(e){say('No light connected.')}};
+$('demo').onclick=()=>{lights.push({name:'Demo '+(lights.length+1)});draw()};
+for(const v of [true,false])$(v?'on':'off').onclick=()=>{picked().forEach(l=>l.type&&send(l,l.type.power(v)));say(picked().length?(v?'Turned on':'Turned off'):'Add a light first.')};
+$('bri').oninput=e=>{bri=+e.target.value;$('pct').textContent=bri+'%';apply()};
+const cv=$('wheel'),x=cv.getContext('2d'),R=280,whites=['#ff8a2b','#ffb46b','#ffe4ce','#ffffff','#cfe0ff'];
+function paint(){x.clearRect(0,0,560,560);let g;
+if(mode==='rgb'){g=x.createConicGradient(0,R,R);['#f00','#ff0','#0f0','#0ff','#00f','#f0f','#f00'].forEach((c,i)=>g.addColorStop(i/6,c))}else{g=x.createLinearGradient(0,0,560,0);whites.forEach((c,i)=>g.addColorStop(i/4,c))}
+x.fillStyle=g;x.beginPath();x.arc(R,R,R,0,7);x.fill();
+if(mode==='rgb'){g=x.createRadialGradient(R,R,0,R,R,R);g.addColorStop(0,'#fff');g.addColorStop(1,'#fff0');x.fillStyle=g;x.fill()}}
+function pick(e){const b=cv.getBoundingClientRect();let px=(e.clientX-b.left)*560/b.width,py=(e.clientY-b.top)*560/b.height;const dx=px-R,dy=py-R,d=Math.hypot(dx,dy);if(d>R-2){px=R+dx*(R-2)/d;py=R+dy*(R-2)/d}
+paint();rgb=[...x.getImageData(px,py,1,1).data].slice(0,3);x.lineWidth=8;x.strokeStyle='#fff';x.beginPath();x.arc(px,py,18,0,7);x.stroke();x.lineWidth=3;x.strokeStyle='#000';x.stroke();apply()}
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);pick(e)};cv.onpointermove=e=>e.buttons&&pick(e);
+for(const [id,m] of [['tRgb','rgb'],['tW','white']])$(id).onclick=()=>{mode=m;$('tRgb').className=m==='rgb'?'on':'';$('tW').className=m==='white'?'on':'';paint()};
+const i=document.createElement('canvas');i.width=i.height=180;const c=i.getContext('2d');c.fillStyle='#ff7a00';c.fillRect(0,0,180,180);c.fillStyle='#fff';c.beginPath();c.arc(90,76,42,0,7);c.fill();c.fillRect(70,122,40,14);c.fillRect(74,142,32,10);$('icon').href=i.toDataURL();
+paint();draw();
+</script></body></html>
